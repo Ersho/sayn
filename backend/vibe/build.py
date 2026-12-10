@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import claude, codex, devices, games, ios, playstore, settings, workspace
+from . import claude, codex, devices, games, icons, ios, memory, playstore, settings, workspace
 
 MAX_FIX_ROUNDS = 5
 ERROR_TAIL = 200
@@ -48,11 +48,19 @@ def _run(app: Path, args: list[str], emit: Emit, cwd: Path | None = None) -> tup
     return proc.returncode, lines
 
 
+def _launcher_label(name: str) -> str:
+    """Launcher label "my <name>" (space, no colon) so searching either "my" or the app name matches."""
+    clean = re.sub(r"^my[:\s]+", "", name.strip(), flags=re.I) or "App"
+    return f"my {clean}"
+
+
 def build(app: Path, emit: Emit) -> str | None:
     """Return None on success, else the error tail."""
     code, out = _run(app, [NPX, "tsc", "--noEmit"], emit)
     if code != 0:
         return "tsc --noEmit failed:\n" + "\n".join(out[-ERROR_TAIL:])
+
+    icons.ensure(app, emit)
 
     if workspace.read_vibe(app.name).get("platform", "android") == "ios":
         return _build_ios(app, emit)
@@ -61,9 +69,10 @@ def build(app: Path, emit: Emit) -> str | None:
     if code != 0:
         return "expo prebuild failed:\n" + "\n".join(out[-ERROR_TAIL:])
 
-    # Launcher label "my:<name>" so every vibeApping app is found by typing "my:" in the phone's app search.
+    # Launcher label "my <name>" so typing either "my" or the app's name finds it in phone app search.
     strings = app / "android" / "app" / "src" / "main" / "res" / "values" / "strings.xml"
-    label = re.sub(r"^(my:)?", "my:", workspace.read_vibe(app.name)["name"]).replace("&", "&amp;").replace("<", "&lt;")
+    label = (_launcher_label(workspace.read_vibe(app.name)["name"])
+             .replace("&", "&amp;").replace("<", "&lt;").replace("'", "\\'").replace('"', '\\"'))
     strings.write_text(re.sub(r'(<string name="app_name">).*?(</string>)', lambda m: m[1] + label + m[2],
                               strings.read_text("utf-8")), "utf-8")
 
@@ -101,7 +110,7 @@ def _build_ios(app: Path, emit: Emit) -> str | None:
     # Generated native files can be recreated on the next prebuild.
     for info in native.glob("*/Info.plist"):
         data = plistlib.loads(info.read_bytes())
-        data["CFBundleDisplayName"] = "my:" + vibe["name"].removeprefix("my:")
+        data["CFBundleDisplayName"] = _launcher_label(vibe["name"])
         info.write_bytes(plistlib.dumps(data))
     code, out = _run(app, ["pod", "install"], emit, cwd=native)
     if code:
@@ -351,6 +360,7 @@ def _job(app_id: str, emit: Emit, agent: str, prompt: Callable[[dict | None, dic
     try:
         status("preparing")
         workspace.install_node_modules(app)
+        memory.sync_app(app)  # keep existing apps' AGENTS.md up to date with latest taste & personal rules on revise
         if game:
             new = [k["label"] for k in games.kit() if not k["ready"]]
             status("equipping", installing=new)  # the dashboard tells the user what is downloaded for the first time
@@ -409,6 +419,7 @@ def _job(app_id: str, emit: Emit, agent: str, prompt: Callable[[dict | None, dic
             if not changes.stdout.strip():
                 raise RuntimeError("The assistant made no app changes. Check the technical log and try again.")
         after(message)
+        icons.ensure(app, emit)
         workspace.commit(app, f"{agent}: {commit}")
 
         error = None

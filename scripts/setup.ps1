@@ -1,4 +1,4 @@
-# sayn setup — idempotent. Run from any directory:
+﻿# sayn setup — idempotent. Run from any directory:
 #   powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with the progress bar
@@ -29,27 +29,41 @@ function AddUserPath($dir) {
     }
     if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }
 }
+function RefreshPath {
+    $extra = @("$env:LOCALAPPDATA\Microsoft\WinGet\Links", "$env:USERPROFILE\.local\bin") | Where-Object { Test-Path $_ }
+    $env:Path = (@(
+        [Environment]::GetEnvironmentVariable('Path', 'Machine'),
+        [Environment]::GetEnvironmentVariable('Path', 'User')
+    ) + $extra | Where-Object { $_ }) -join ';'
+}
 function Install-Winget($id) {
     winget.exe install --id $id --exact --silent --accept-package-agreements --accept-source-agreements
     if ($LASTEXITCODE -ne 0) { throw "winget install $id failed ($LASTEXITCODE)" }
+    RefreshPath
 }
 
 # ---- Windows long paths (react-native-worklets' CMake paths exceed 260 chars) --
 Step 'Windows long paths'
 $lp = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem').LongPathsEnabled
 if ($lp -ne 1) {
-    throw "LongPathsEnabled is off. Run once in an ADMIN PowerShell, then re-run setup:`n" +
+    throw "LongPathsEnabled is off. Run once in an ADMIN PowerShell, then close it and re-run setup in a normal (non-admin) window:`n" +
           "  New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force"
 }
 Ok 'LongPathsEnabled = 1'
 
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($isAdmin) {
+    throw "Do not run setup as Administrator (winget blocks user-scoped packages like uv in an elevated shell). Close this window and run setup.bat or setup.ps1 as a normal user."
+}
+
 # ---- Node LTS -------------------------------------------------------------
 Step 'Node LTS'
+RefreshPath
 $node = Get-Command node -ErrorAction SilentlyContinue
 if ($node) { cmd /c ('node "{0}\check-node.mjs" 2>nul' -f $PSScriptRoot) }
 if (-not $node -or $LASTEXITCODE -ne 0) {
     Install-Winget 'OpenJS.NodeJS.LTS'
-    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 }
 cmd /c ('node "{0}\check-node.mjs" 2>&1' -f $PSScriptRoot)
 if ($LASTEXITCODE -ne 0) { throw "Install a supported Node LTS release and re-run setup." }
@@ -115,7 +129,8 @@ foreach ($p in $Packages) { Ok $p }
 
 # ---- Python 3.12 (backend) ------------------------------------------------
 Step 'Python 3.12'
-if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { Install-Winget 'astral-sh.uv'; $env:Path += ";$env:USERPROFILE\.local\bin" }
+RefreshPath
+if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { Install-Winget 'astral-sh.uv' }
 uv python install 3.12 | Out-Null
 Ok (uv python find 3.12)
 
