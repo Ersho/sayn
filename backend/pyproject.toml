@@ -7,4 +7,6 @@ dependencies = [
     "uvicorn[standard]",
     "adbutils",
     "sse-starlette",
+    "pillow",
+    "resvg-py",
 ]

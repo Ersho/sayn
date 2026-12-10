@@ -18,7 +18,8 @@ You are building a mobile app for the platform in vibe.json inside a fixed Expo 
 ## Do edit
 
 - `app/` (screens, layouts) and `src/` (components, hooks, storage, logic).
-- `app.json`: platform permissions, iOS usage descriptions, display name, and Expo config plugins. Preserve package and bundle identifiers.
+- `assets/images/icon.svg`: a custom app icon SVG (the build pipeline generates all PNG icons and the splash screen from it).
+- `app.json`: platform permissions, iOS usage descriptions, display name, icon/splash background colors, and Expo config plugins. Preserve package and bundle identifiers.
 - `package.json`: only through `npx expo install <pkg>`. Expo SDK packages and well-known React Native libraries that `expo install` resolves are allowed. For native capabilities unavailable in existing libraries, local Expo modules under `modules/` and app-specific config plugins are allowed. Keep generated native projects disposable.
 
 ## Requirements
@@ -26,8 +27,9 @@ You are building a mobile app for the platform in vibe.json inside a fixed Expo 
 - For Android, declare every Android permission in `app.json` (`android.permissions` and plugin options) and request it at runtime before use.
 - For iOS, declare privacy usage descriptions in `ios.infoPlist` and request the relevant permission before use. Native modules must support the chosen platform.
 - Persist data locally (`@react-native-async-storage/async-storage` or `expo-sqlite`). The app works without internet, except for the AI keys and the online data service the task prompt names, and even then everything already saved stays usable offline.
-- Keep the UI simple and usable: readable text, sensible padding, respects safe areas.
+- Craft a modern, tactile mobile UI that follows the `User taste & memory` section below: clear visual hierarchy, generous spacing, safe areas, crisp vector icons from `@expo/vector-icons` (pre-installed — e.g. `Ionicons`, `Feather`, `MaterialCommunityIcons`; never use raw emojis as UI chrome), and smooth Reanimated micro-interactions.
 - The dashboard also runs the app in a browser (react-native-web) as a preview before install. Keep screens working there: guard native-only modules with `Platform.OS !== "web"` instead of crashing.
+- Create a unique, recognizable app icon at `assets/images/icon.svg` (`viewBox="0 0 1024 1024"`, transparent background, bold centered emblem matching what the app does with clear contrast and no tiny details or text) and set `expo.android.adaptiveIcon.backgroundColor` in `app.json` to a matching hex color (not `#E6F4FE`). The build pipeline renders the PNG icons and splash screen from `icon.svg` automatically.
 - No placeholder screens. Implement what was asked, end to end.
 
 ## Content and data

@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from . import build, devices, games, ios, playstore, settings, workspace
+from . import build, devices, games, ios, memory, playstore, settings, workspace
 
 app = FastAPI(title="vibeApping")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_methods=["*"], allow_headers=["*"])
@@ -82,6 +82,21 @@ class Plan(BaseModel):
     name: str = ""
     features: list[str]
     extras: list[str] = []  # suggestions the user left out, kept as ideas for later
+
+
+class MemoryUpdate(BaseModel):
+    style: dict | None = None
+    notes: list[str] | None = None
+
+
+@app.get("/memory")
+def get_memory():
+    return memory.payload()
+
+
+@app.put("/memory")
+def put_memory(body: MemoryUpdate):
+    return memory.payload(memory.save(style=body.style, notes=body.notes))
 
 
 @app.get("/settings")

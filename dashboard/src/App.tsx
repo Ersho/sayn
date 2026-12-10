@@ -1,4 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { IntroStudio, type IntroDest } from "./IntroStudio";
+import {
+  MEMORY_SUGGESTIONS,
+  buildDesignSpec,
+  getStylePack,
+  isIntroDone,
+  loadMemoryNotes,
+  loadStyleProfile,
+  markIntroDone,
+  saveMemoryNotes,
+  saveStyleProfile,
+  type StyleProfile,
+} from "./styles";
 
 const API = "http://localhost:8000";
 
@@ -30,7 +43,8 @@ type StoreApp = {
 // What the original charges; iap is the store's purchase range, e.g. "$0.99 - $99.99 per item"
 type StoreCost = { installs: string | null; price: string | null; ads: boolean; iap: string | null };
 type StoreDetails = StoreApp & StoreCost & { description: string; screenshots: string[]; url: string; reviews: { score: number; text: string }[] };
-type View = "apps" | "devices" | "inspire" | "games" | "new" | "settings";
+type View = "apps" | "devices" | "inspire" | "games" | "new" | "memory" | "settings";
+type MemoryPayload = { style: StyleProfile; notes: string[]; memory_md: string; agents_md: string };
 // One part of what a game gets beyond a normal app (GET /inspire/games); ready = already on this computer
 type KitItem = { id: string; label: string; ready: boolean; size: string; detail: string };
 type GamesInfo = { categories: string[]; kit: KitItem[]; active: boolean; activation: { running: boolean; step: string; error: string } };
@@ -114,6 +128,7 @@ const I = {
   star: <svg viewBox="0 0 20 20"><path d="M10 2.5l2.3 4.8 5.2.7-3.8 3.6.9 5.2L10 14.3l-4.6 2.5.9-5.2L2.5 8l5.2-.7z" fill="currentColor" /></svg>,
   gamepad: <svg viewBox="0 0 20 20"><path d="M6 6.5h8a4 4 0 0 1 4 4v1.8a2.4 2.4 0 0 1-4.4 1.3l-1.1-1.6h-5l-1.1 1.6A2.4 2.4 0 0 1 2 12.3v-1.8a4 4 0 0 1 4-4z" /><path d="M6.5 9v2.5M5.25 10.25h2.5" /><circle cx="13" cy="9.5" r=".7" fill="currentColor" /><circle cx="14.75" cy="11.25" r=".7" fill="currentColor" /></svg>,
   hand: <svg viewBox="0 0 20 20"><path d="M7 10V4.5a1.25 1.25 0 0 1 2.5 0V9M9.5 8.5v-5a1.25 1.25 0 0 1 2.5 0v5M12 9V5a1.25 1.25 0 0 1 2.5 0v6.5c0 3.3-2.2 5.5-5 5.5-2 0-3.2-1-4.3-2.6L3.6 11.8a1.2 1.2 0 0 1 1.9-1.5L7 12" /></svg>,
+  memory: <svg viewBox="0 0 20 20"><path d="M5 3.5h10a1.5 1.5 0 0 1 1.5 1.5v12l-6.5-3.6L3.5 17V5A1.5 1.5 0 0 1 5 3.5Z" /><path d="M7.5 8h5M7.5 10.7h3.5" /></svg>,
 };
 const Icon = ({ i, className }: { i: ReactNode; className?: string }) => <span className={`ic ${className ?? ""}`}>{i}</span>;
 
@@ -1200,8 +1215,9 @@ function PhonesPage({ devices, apps, go }: { devices: Device[]; apps: App[]; go:
   );
 }
 
-function NewAppPage({ apps, devices, reload, job, setJob, go, onRevise }: {
+function NewAppPage({ apps, devices, reload, job, setJob, go, onRevise, styleProfile, onOpenStyle }: {
   apps: App[]; devices: Device[]; reload: () => void; job: string; setJob: (id: string) => void; go: (v: View) => void; onRevise: (a: App) => void;
+  styleProfile: StyleProfile; onOpenStyle: () => void;
 }) {
   const [name, setName] = useState("");
   const [request, setRequest] = useState("");
@@ -1212,6 +1228,7 @@ function NewAppPage({ apps, devices, reload, job, setJob, go, onRevise }: {
   const { log, status } = useJob(job, reload);
   const app = apps.find((a) => a.id === job);
   const running = BUSY.has(status);
+  const pack = getStylePack(styleProfile.pack);
 
   const submit = async () => {
     setSubmitting(true);
@@ -1230,6 +1247,14 @@ function NewAppPage({ apps, devices, reload, job, setJob, go, onRevise }: {
         <p className="eyebrow">From an idea to your home screen</p>
         <h1>What would you like to make?</h1>
         <p className="sub">Start with something you wish your phone could do.</p>
+        <div className="style-banner">
+          <span className="swatch" style={{ background: pack.accent }} />
+          <div className="grow">
+            <b>Design style: {pack.name}</b>
+            <span className="meta"> · {styleProfile.motion} motion · {styleProfile.corners} surfaces</span>
+          </div>
+          <button type="button" className="link" onClick={onOpenStyle}>Customize style</button>
+        </div>
         <label className="field">Give it a name <span className="muted">(optional)</span>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Little Journal" maxLength={40} />
         </label>
@@ -1405,8 +1430,166 @@ function SettingsPage() {
   );
 }
 
+function MemoryPage({
+  styleProfile,
+  notes,
+  memoryMd,
+  agentsMd,
+  onSaveNotes,
+  onOpenStyle,
+}: {
+  styleProfile: StyleProfile;
+  notes: string[];
+  memoryMd: string;
+  agentsMd: string;
+  onSaveNotes: (next: string[]) => void;
+  onOpenStyle: () => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const [showRaw, setShowRaw] = useState(false);
+  const [tab, setTab] = useState<"memory" | "full">("memory");
+  const [copied, setCopied] = useState(false);
+  const pack = getStylePack(styleProfile.pack);
+
+  const addNote = (text: string) => {
+    const clean = text.trim();
+    if (!clean || notes.includes(clean)) return;
+    onSaveNotes([...notes, clean]);
+    setDraft("");
+  };
+
+  const removeNote = (idx: number) => {
+    onSaveNotes(notes.filter((_, i) => i !== idx));
+  };
+
+  const shownMd = tab === "memory"
+    ? (memoryMd || buildDesignSpec(styleProfile, notes))
+    : (agentsMd || buildDesignSpec(styleProfile, notes));
+
+  const unusedSuggestions = MEMORY_SUGGESTIONS.filter((s) => !notes.includes(s));
+
+  return (
+    <>
+      <header className="page-head">
+        <div>
+          <p className="eyebrow">What your assistant knows about you</p>
+          <h1>Memory</h1>
+          <p className="sub">Your design taste and personal rules. Applied automatically whenever you create or revise an app.</p>
+        </div>
+        <button className="primary big" onClick={onOpenStyle}>Customize visual style</button>
+      </header>
+
+      <div className="memory-stack">
+        <div className="two-col memory-top-grid">
+          <section className="panel">
+            <div className="panel-row">
+              <h2 className="panel-title">Your visual taste</h2>
+              <button className="link" onClick={onOpenStyle}>Open style intro <Icon i={I.arrow} /></button>
+            </div>
+            <div className="mem-style-card">
+              <span className="mem-swatch" style={{ background: pack.accent }} />
+              <div className="grow">
+                <h3>{pack.name}</h3>
+                <p className="muted small">{pack.tagline} · Inspired by {pack.inspiredBy}</p>
+              </div>
+            </div>
+            <div className="mem-facts">
+              <span><b>Motion:</b> {styleProfile.motion}</span>
+              <span><b>Appearance:</b> {styleProfile.mode === "auto" ? `auto (${pack.defaultMode})` : styleProfile.mode}</span>
+              <span><b>Surfaces:</b> {styleProfile.corners}</span>
+            </div>
+            <p className="muted small" style={{ marginTop: 14 }}>
+              Reference pictures or Play Store inspiration take visual priority when attached; your personal preferences below always stay active.
+            </p>
+          </section>
+
+          <section className="panel">
+            <h2 className="panel-title">Personal preferences</h2>
+            <p className="muted small" style={{ marginBottom: 14 }}>Short rules your assistant should remember across every app you build or revise.</p>
+
+            {notes.length > 0 ? (
+              <ul className="mem-list">
+                {notes.map((n, i) => (
+                  <li key={i}>
+                    <span className="grow">{n}</span>
+                    <button type="button" className="mem-del" title="Forget this preference" onClick={() => removeNote(i)}>×</button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted small mem-empty">No personal rules yet. Add one below or tap a suggestion.</p>
+            )}
+
+            <div className="add-row" style={{ marginTop: 12 }}>
+              <input
+                value={draft}
+                maxLength={180}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") addNote(draft); }}
+                placeholder="e.g. Always include a dark mode toggle…"
+              />
+              <button className="primary" disabled={!draft.trim()} onClick={() => addNote(draft)}>Remember</button>
+            </div>
+
+            {unusedSuggestions.length > 0 && (
+              <div className="mem-suggestions">
+                <span className="muted small">Quick ideas:</span>
+                <div className="chips">
+                  {unusedSuggestions.map((s) => (
+                    <button key={s} type="button" className="chip mem-chip" onClick={() => addNote(s)}>+ {s}</button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+
+        <section className="panel mem-raw-panel">
+          <div className="mem-raw-head">
+            <div className="grow">
+              <b>Under the hood: assistant instructions (AGENTS.md)</b>
+              <p className="muted small">Inspect the exact markdown file passed to Claude Code and Codex.</p>
+            </div>
+            <button type="button" className="outline" onClick={() => setShowRaw((v) => !v)}>
+              {showRaw ? "Hide raw AGENTS.md" : "Show raw AGENTS.md"}
+            </button>
+          </div>
+
+          {showRaw && (
+            <div className="mem-raw-body">
+              <div className="panel-row" style={{ gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
+                <div className="segmented">
+                  <button className={tab === "memory" ? "on" : ""} onClick={() => setTab("memory")}>Your memory</button>
+                  <button className={tab === "full" ? "on" : ""} onClick={() => setTab("full")}>Full AGENTS.md</button>
+                </div>
+                <button
+                  className="outline"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(shownMd).then(() => {
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1800);
+                    }).catch(() => {});
+                  }}
+                >
+                  {copied ? "Copied ✓" : "Copy"}
+                </button>
+              </div>
+              <pre className="agents-md-view">{shownMd}</pre>
+            </div>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+
 export default function Root() {
   const [view, setView] = useState<View>("apps");
+  const [showIntro, setShowIntro] = useState<boolean>(() => !isIntroDone());
+  const [styleProfile, setStyleProfile] = useState<StyleProfile>(() => loadStyleProfile());
+  const [memoryNotes, setMemoryNotes] = useState<string[]>(() => loadMemoryNotes());
+  const [memoryMd, setMemoryMd] = useState("");
+  const [agentsMd, setAgentsMd] = useState("");
   const [job, setJob] = useState("");          // id of the app currently being created or revised
   const [revising, setRevising] = useState<App | null>(null);
   const [inspiring, setInspiring] = useState<StoreApp | null>(null);
@@ -1415,10 +1598,62 @@ export default function Root() {
   const { apps, reload } = useApps();
   const online = devices.filter((d) => d.state === "device").length;
   const setup = devices.some((d) => NEEDS_SETUP.includes(d.state));
+  const pack = getStylePack(styleProfile.pack);
+
   useEffect(() => {
-    // First run: no phone was ever connected, so start by connecting one.
-    api<Device[]>("/devices").then((d) => { if (d.length === 0) setView("devices"); }).catch(() => {});
+    api<MemoryPayload>("/memory")
+      .then((m) => {
+        setStyleProfile(m.style);
+        saveStyleProfile(m.style);
+        setMemoryNotes(m.notes);
+        saveMemoryNotes(m.notes);
+        setMemoryMd(m.memory_md);
+        setAgentsMd(m.agents_md);
+      })
+      .catch(() => {});
   }, []);
+
+  const syncMemory = (nextStyle: StyleProfile, nextNotes: string[]) => {
+    api<MemoryPayload>("/memory", {
+      method: "PUT",
+      body: JSON.stringify({ style: nextStyle, notes: nextNotes }),
+    })
+      .then((m) => {
+        setMemoryMd(m.memory_md);
+        setAgentsMd(m.agents_md);
+      })
+      .catch(() => {});
+  };
+
+  const updateStyle = (next: StyleProfile) => {
+    setStyleProfile(next);
+    saveStyleProfile(next);
+    syncMemory(next, memoryNotes);
+  };
+
+  const updateNotes = (next: string[]) => {
+    setMemoryNotes(next);
+    saveMemoryNotes(next);
+    syncMemory(styleProfile, next);
+  };
+
+  const finishIntro = (dest?: IntroDest) => {
+    markIntroDone();
+    setShowIntro(false);
+    if (dest) setView(dest);
+  };
+
+  if (showIntro) {
+    return (
+      <IntroStudio
+        profile={styleProfile}
+        onChangeProfile={updateStyle}
+        onComplete={finishIntro}
+        existingAppsCount={apps.length}
+      />
+    );
+  }
+
   const nav: { v: View; label: ReactNode; icon: ReactNode }[] = [
     { v: "apps", label: `My apps (${apps.length})`, icon: I.grid },
     { v: "devices", label: <>Devices ({online}){online > 0 ? <span className="nav-dot ok" title="Phone connected" />
@@ -1426,25 +1661,43 @@ export default function Root() {
     { v: "inspire", label: "Get inspired", icon: I.bulb },
     { v: "games", label: "Get inspired: games", icon: I.gamepad },
     { v: "new", label: "New app", icon: I.newfile },
+    { v: "memory", label: <>Memory{memoryNotes.length > 0 && <span className="nav-pill">{memoryNotes.length}</span>}</>, icon: I.memory },
     { v: "settings", label: "Settings", icon: I.gear },
   ];
   return (
     <div className="shell">
       <nav className="sidebar">
-        <div className="logo"><span className="logo-mark">s</span>sayn</div>
+        <div className="logo"><span className="logo-mark">s</span>sayn<span className="logo-tag">studio</span></div>
         {nav.map((n) => (
           <button key={n.v} className={view === n.v ? "on" : ""} onClick={() => setView(n.v)}><Icon i={n.icon} />{n.label}</button>
         ))}
         <div className="grow" />
-        <div className="workspace"><span className="avatar">E</span>Personal workspace</div>
+        <button type="button" className="style-pill-nav" onClick={() => setShowIntro(true)}>
+          <span className="swatch" style={{ background: pack.accent }} />
+          <span className="grow">
+            <b>{pack.name}</b>
+            <small>Replay style intro</small>
+          </span>
+          <Icon i={I.chevron} />
+        </button>
       </nav>
       <main>
         {view === "apps" && <AppsPage apps={apps} devices={devices} reload={reload} go={setView} job={job} onRevise={setRevising} />}
         {view === "devices" && <PhonesPage devices={devices} apps={apps} go={setView} />}
         {view === "inspire" && <InspirePage key="apps" onPick={(a) => { setInspiring(a); setInspireGame(false); }} />}
         {view === "games" && <InspirePage key="games" games onPick={(a) => { setInspiring(a); setInspireGame(true); }} />}
+        {view === "memory" && (
+          <MemoryPage
+            styleProfile={styleProfile}
+            notes={memoryNotes}
+            memoryMd={memoryMd}
+            agentsMd={agentsMd}
+            onSaveNotes={updateNotes}
+            onOpenStyle={() => setShowIntro(true)}
+          />
+        )}
         {view === "settings" && <SettingsPage />}
-        {view === "new" && <NewAppPage apps={apps} devices={devices} reload={reload} job={job} setJob={setJob} go={setView} onRevise={setRevising} />}
+        {view === "new" && <NewAppPage apps={apps} devices={devices} reload={reload} job={job} setJob={setJob} go={setView} onRevise={setRevising} styleProfile={styleProfile} onOpenStyle={() => setShowIntro(true)} />}
       </main>
       {revising && (
         <ReviseDialog app={revising} onClose={() => setRevising(null)}

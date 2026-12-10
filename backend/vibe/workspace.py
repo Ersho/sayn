@@ -49,6 +49,8 @@ def create_app(app_id: str, name: str, request: str, agent: str = "codex", platf
     app_json.write_text(
         app_json.read_text("utf-8-sig").replace("__VIBE_ID__", app_id).replace("__VIBE_NAME__", name), "utf-8"
     )
+    from . import memory
+    (dst / "AGENTS.md").write_text(memory.render_agents_md(), "utf-8")
     (dst / "vibe.json").write_text(
         json.dumps({"id": app_id, "name": name, "request": request, "agent": agent, "platform": platform,
                     "ios_target": ios_target, "ios_device": ios_device}, indent=2) + "\n", "utf-8"

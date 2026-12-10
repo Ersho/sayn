@@ -1,6 +1,7 @@
 """Run `claude -p` (Claude Code) unattended inside an app folder and stream its events."""
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Callable, Iterator
@@ -10,7 +11,7 @@ from . import playstore, workspace
 MODEL = os.environ.get("VIBE_CLAUDE_MODEL", "")  # empty: the CLI's own default
 LAST_MESSAGE = "claude-last.md"
 MCP_CONFIG = "inspiration/mcp.json"
-CLAUDE = "claude.cmd" if os.name == "nt" else "claude"
+CLAUDE = shutil.which("claude") or ("claude.cmd" if os.name == "nt" else "claude")
 
 
 def command(app: Path, mcp: bool = False, web: bool = False) -> list[str]:
